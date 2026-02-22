@@ -16,6 +16,8 @@ After a user logs in with EVE SSO, the backend needs to:
 ## 2) Data stores and responsibilities
 
 - Postgres (`character_tokens` table): persistent token + character metadata.
+- Postgres (`character_skills`, `character_assets` tables): persistent snapshots of character skills and assets.
+- Postgres (`character_asset_location_selections` table): per-character selected asset locations used for profitability counting.
 - Redis:
   - OAuth state nonce cache (short TTL, one-time use).
   - Browser sessions (7-day TTL, refreshed on activity).

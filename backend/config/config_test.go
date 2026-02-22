@@ -27,7 +27,7 @@ func TestLoad_FromEnvFile(t *testing.T) {
 		"EVE_ESI_CLIENT_ID=test-client\n" +
 		"EVE_ESI_REDIRECT_URI=http://localhost:8080/auth/callback\n" +
 		"DATABASE_URL=postgres://user:pass@localhost:5432/indygo?sslmode=disable\n" +
-		"EVE_ESI_SCOPES=offline_access, esi-assets.read_assets.v1\n"
+		"EVE_ESI_SCOPES=publicData, esi-assets.read_assets.v1\n"
 	if err := os.WriteFile(envPath, []byte(content), 0o644); err != nil {
 		t.Fatalf("write env file: %v", err)
 	}
@@ -50,7 +50,7 @@ func TestLoad_FromEnvFile(t *testing.T) {
 	if len(cfg.ESI.Scopes) != 2 {
 		t.Fatalf("Scopes len = %d, want 2", len(cfg.ESI.Scopes))
 	}
-	if cfg.ESI.Scopes[0] != "offline_access" || cfg.ESI.Scopes[1] != "esi-assets.read_assets.v1" {
+	if cfg.ESI.Scopes[0] != "publicData" || cfg.ESI.Scopes[1] != "esi-assets.read_assets.v1" {
 		t.Fatalf("Scopes = %#v, want expected values", cfg.ESI.Scopes)
 	}
 	if !cfg.CookieSecure {
@@ -147,6 +147,72 @@ func TestLoad_RejectsInvalidSessionTTL(t *testing.T) {
 
 	if _, err := Load(); err == nil {
 		t.Fatal("Load() error = nil, want invalid SESSION_TTL error")
+	}
+}
+
+func TestLoad_UsesDefaultScopesWhenUnset(t *testing.T) {
+	unsetEnvForTest(t, loadEnvKeys...)
+	t.Setenv("ENV_FILE", "")
+	t.Setenv("EVE_ESI_CLIENT_ID", "test-client")
+	t.Setenv("EVE_ESI_REDIRECT_URI", "http://localhost:8080/auth/callback")
+	t.Setenv("DATABASE_URL", "postgres://user:pass@localhost:5432/indygo?sslmode=disable")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+
+	want := []string{
+		"publicData",
+		"esi-skills.read_skills.v1",
+		"esi-skills.read_skillqueue.v1",
+		"esi-assets.read_assets.v1",
+		"esi-wallet.read_character_wallet.v1",
+		"esi-industry.read_character_jobs.v1",
+		"esi-markets.read_character_orders.v1",
+		"esi-characters.read_blueprints.v1",
+	}
+	if len(cfg.ESI.Scopes) != len(want) {
+		t.Fatalf("Scopes len = %d, want %d", len(cfg.ESI.Scopes), len(want))
+	}
+	for i := range want {
+		if cfg.ESI.Scopes[i] != want[i] {
+			t.Fatalf("Scopes[%d] = %q, want %q", i, cfg.ESI.Scopes[i], want[i])
+		}
+	}
+}
+
+func TestLoad_ParsesJSONScopesAndDeduplicates(t *testing.T) {
+	unsetEnvForTest(t, loadEnvKeys...)
+	t.Setenv("ENV_FILE", "")
+	t.Setenv("EVE_ESI_CLIENT_ID", "test-client")
+	t.Setenv("EVE_ESI_REDIRECT_URI", "http://localhost:8080/auth/callback")
+	t.Setenv("DATABASE_URL", "postgres://user:pass@localhost:5432/indygo?sslmode=disable")
+	t.Setenv("EVE_ESI_SCOPES", `["publicData","esi-assets.read_assets.v1","publicData"]`)
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+
+	if len(cfg.ESI.Scopes) != 2 {
+		t.Fatalf("Scopes len = %d, want 2", len(cfg.ESI.Scopes))
+	}
+	if cfg.ESI.Scopes[0] != "publicData" || cfg.ESI.Scopes[1] != "esi-assets.read_assets.v1" {
+		t.Fatalf("Scopes = %#v, want deduplicated values", cfg.ESI.Scopes)
+	}
+}
+
+func TestLoad_RejectsUnsupportedScope(t *testing.T) {
+	unsetEnvForTest(t, loadEnvKeys...)
+	t.Setenv("ENV_FILE", "")
+	t.Setenv("EVE_ESI_CLIENT_ID", "test-client")
+	t.Setenv("EVE_ESI_REDIRECT_URI", "http://localhost:8080/auth/callback")
+	t.Setenv("DATABASE_URL", "postgres://user:pass@localhost:5432/indygo?sslmode=disable")
+	t.Setenv("EVE_ESI_SCOPES", "publicData esi-unknown.scope.v1")
+
+	if _, err := Load(); err == nil {
+		t.Fatal("Load() error = nil, want unsupported scope error")
 	}
 }
 

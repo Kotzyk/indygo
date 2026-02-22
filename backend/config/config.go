@@ -59,6 +59,10 @@ func Load() (AppConfig, error) {
 	if err != nil {
 		return AppConfig{}, err
 	}
+	scopes, err := resolveESIScopes(os.Getenv("EVE_ESI_SCOPES"))
+	if err != nil {
+		return AppConfig{}, err
+	}
 
 	port := strings.TrimSpace(os.Getenv("PORT"))
 	if port == "" {
@@ -76,7 +80,7 @@ func Load() (AppConfig, error) {
 			ClientID:    clientID,
 			RedirectURI: redirectURI,
 			UserAgent:   strings.TrimSpace(os.Getenv("EVE_ESI_USER_AGENT")),
-			Scopes:      parseScopes(os.Getenv("EVE_ESI_SCOPES")),
+			Scopes:      scopes,
 		},
 	}, nil
 }
@@ -116,23 +120,6 @@ func durationEnv(name string, defaultValue time.Duration) (time.Duration, error)
 		return 0, fmt.Errorf("%s must be > 0", name)
 	}
 	return value, nil
-}
-
-func parseScopes(raw string) []string {
-	replacer := strings.NewReplacer(",", " ", "\n", " ", "\t", " ")
-	parts := strings.Fields(replacer.Replace(raw))
-	if len(parts) == 0 {
-		return nil
-	}
-
-	out := make([]string, 0, len(parts))
-	for _, p := range parts {
-		p = strings.TrimSpace(p)
-		if p != "" {
-			out = append(out, p)
-		}
-	}
-	return out
 }
 
 func loadDotEnvFiles() error {

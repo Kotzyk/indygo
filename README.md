@@ -7,7 +7,7 @@ This repository currently contains a Go backend focused on EVE SSO login and tok
 - `backend/main.go`: HTTP server bootstrap and route handlers.
 - `backend/config`: environment loading and typed runtime config.
 - `backend/esi_client`: EVE SSO + public ESI profile client wrapper.
-- `backend/storage/postgres`: Postgres token store.
+- `backend/storage/postgres`: Postgres token + character skills/assets stores.
 - `backend/session`: Redis-backed OAuth state + browser session store.
 - `backend/docs`: implementation notes and flow documentation.
 
@@ -16,7 +16,7 @@ This repository currently contains a Go backend focused on EVE SSO login and tok
 The backend uses three core services:
 
 - Nginx (TLS termination, reverse proxy).
-- Postgres (persistent character token data).
+- Postgres (persistent token + character data).
 - Redis (short-lived OAuth state + browser sessions).
 
 Typical production topology for this repo:

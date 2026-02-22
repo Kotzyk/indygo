@@ -30,6 +30,7 @@ const (
 type app struct {
 	esi               *esiclient.Client
 	tokens            storage.TokenStore
+	characterData     storage.CharacterDataStore
 	sessions          session.Store
 	sessionTTL        time.Duration
 	cookieSecure      bool
@@ -72,6 +73,13 @@ func main() {
 	if err := tokenStore.EnsureSchema(context.Background()); err != nil {
 		log.Fatalf("initialize token schema: %v", err)
 	}
+	characterDataStore, err := storagepostgres.NewCharacterDataStore(dbPool)
+	if err != nil {
+		log.Fatalf("initialize character data store: %v", err)
+	}
+	if err := characterDataStore.EnsureSchema(context.Background()); err != nil {
+		log.Fatalf("initialize character data schema: %v", err)
+	}
 
 	redisOpts, err := redis.ParseURL(cfg.RedisURL)
 	if err != nil {
@@ -97,6 +105,7 @@ func main() {
 	a := &app{
 		esi:               esiClient,
 		tokens:            tokenStore,
+		characterData:     characterDataStore,
 		sessions:          sessionStore,
 		sessionTTL:        cfg.SessionTTL,
 		cookieSecure:      cfg.CookieSecure,
