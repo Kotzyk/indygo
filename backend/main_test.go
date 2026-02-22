@@ -12,56 +12,10 @@ import (
 	"time"
 
 	esiclient "github.com/kotzyk/indygo/esi_client"
+	"github.com/kotzyk/indygo/mocks"
 	"github.com/kotzyk/indygo/session"
 	"github.com/kotzyk/indygo/storage"
 )
-
-type oauthStub struct {
-	exchangeErr          error
-	identity             esiclient.OAuthIdentity
-	lastExchangeCode     string
-	lastExchangeState    string
-	lastExchangeExpected string
-}
-
-func (o *oauthStub) AuthorizeURL(state string, _ []string) string {
-	return "https://login.example.test/authorize?state=" + state
-}
-
-func (o *oauthStub) ExchangeCode(_ context.Context, code, state, expectedState string) (esiclient.OAuthIdentity, error) {
-	o.lastExchangeCode = code
-	o.lastExchangeState = state
-	o.lastExchangeExpected = expectedState
-	if o.exchangeErr != nil {
-		return esiclient.OAuthIdentity{}, o.exchangeErr
-	}
-	if state != expectedState {
-		return esiclient.OAuthIdentity{}, errors.New("invalid state")
-	}
-	return o.identity, nil
-}
-
-type charactersStub struct {
-	profile esiclient.CharacterProfile
-}
-
-func (c *charactersStub) GetCharacterProfile(_ context.Context, _ int64) (esiclient.CharacterProfile, error) {
-	return c.profile, nil
-}
-
-type tokenStoreStub struct {
-	lastToken storage.CharacterToken
-	err       error
-}
-
-func (s *tokenStoreStub) UpsertCharacterToken(_ context.Context, token storage.CharacterToken) error {
-	s.lastToken = token
-	return s.err
-}
-
-func (s *tokenStoreStub) GetCharacterToken(_ context.Context, _ int64) (storage.CharacterToken, error) {
-	return storage.CharacterToken{}, storage.ErrTokenNotFound
-}
 
 type sessionStoreStub struct {
 	saveOAuthStateErr    error
@@ -160,7 +114,7 @@ func (s *sessionStoreStub) DeleteSession(_ context.Context, sessionID string) er
 
 func TestHandleAuthLogin_PersistsStateAndNoStore(t *testing.T) {
 	sessionStore := newSessionStoreStub()
-	app := newTestApp(t, &oauthStub{}, &tokenStoreStub{}, sessionStore, true, false, 7*24*time.Hour)
+	app := newTestApp(t, &mocks.OAuthAuthenticator{}, &mocks.TokenStore{}, sessionStore, true, false, 7*24*time.Hour)
 
 	req := httptest.NewRequest(http.MethodGet, "/auth/login", nil)
 	rec := httptest.NewRecorder()
@@ -190,8 +144,8 @@ func TestHandleAuthLogin_PersistsStateAndNoStore(t *testing.T) {
 }
 
 func TestHandleAuthCallback_UsesRedisStateAndCreatesSessionCookie(t *testing.T) {
-	oauth := &oauthStub{
-		identity: esiclient.OAuthIdentity{
+	oauth := &mocks.OAuthAuthenticator{
+		Identity: esiclient.OAuthIdentity{
 			CharacterID:     90000001,
 			CharacterName:   "Unit Test Pilot",
 			Scopes:          []string{"esi-assets.read_assets.v1"},
@@ -203,7 +157,7 @@ func TestHandleAuthCallback_UsesRedisStateAndCreatesSessionCookie(t *testing.T) 
 			ExpiresAt:       time.Date(2026, 2, 22, 12, 0, 0, 0, time.UTC),
 		},
 	}
-	tokenStore := &tokenStoreStub{}
+	tokenStore := &mocks.TokenStore{GetErr: storage.ErrTokenNotFound}
 	sessionStore := newSessionStoreStub()
 	app := newTestApp(t, oauth, tokenStore, sessionStore, true, false, 7*24*time.Hour)
 
@@ -221,20 +175,20 @@ func TestHandleAuthCallback_UsesRedisStateAndCreatesSessionCookie(t *testing.T) 
 	if got := res.Header.Get("Cache-Control"); got != "no-store" {
 		t.Fatalf("Cache-Control = %q, want no-store", got)
 	}
-	if oauth.lastExchangeExpected != state {
-		t.Fatalf("expectedState = %q, want %q", oauth.lastExchangeExpected, state)
+	if oauth.LastExchangeExpected != state {
+		t.Fatalf("expectedState = %q, want %q", oauth.LastExchangeExpected, state)
 	}
 	if sessionStore.consumedOAuthState != state {
 		t.Fatalf("consumed state = %q, want %q", sessionStore.consumedOAuthState, state)
 	}
-	if tokenStore.lastToken.CharacterID != 90000001 {
-		t.Fatalf("stored character id = %d, want 90000001", tokenStore.lastToken.CharacterID)
+	if tokenStore.LastToken.CharacterID != 90000001 {
+		t.Fatalf("stored character id = %d, want 90000001", tokenStore.LastToken.CharacterID)
 	}
-	if tokenStore.lastToken.AccessToken != "" {
-		t.Fatalf("stored access token = %q, want empty", tokenStore.lastToken.AccessToken)
+	if tokenStore.LastToken.AccessToken != "" {
+		t.Fatalf("stored access token = %q, want empty", tokenStore.LastToken.AccessToken)
 	}
-	if tokenStore.lastToken.RefreshToken != "refresh-token" {
-		t.Fatalf("stored refresh token = %q, want refresh-token", tokenStore.lastToken.RefreshToken)
+	if tokenStore.LastToken.RefreshToken != "refresh-token" {
+		t.Fatalf("stored refresh token = %q, want refresh-token", tokenStore.LastToken.RefreshToken)
 	}
 	if sessionStore.savedSessionID == "" {
 		t.Fatal("saved session id is empty")
@@ -260,7 +214,7 @@ func TestHandleAuthCallback_UsesRedisStateAndCreatesSessionCookie(t *testing.T) 
 
 func TestHandleAuthCallback_FailsWhenStateIsInvalid(t *testing.T) {
 	sessionStore := newSessionStoreStub()
-	app := newTestApp(t, &oauthStub{}, &tokenStoreStub{}, sessionStore, true, false, 7*24*time.Hour)
+	app := newTestApp(t, &mocks.OAuthAuthenticator{}, &mocks.TokenStore{}, sessionStore, true, false, 7*24*time.Hour)
 
 	req := httptest.NewRequest(http.MethodGet, "/auth/callback?code=code-abc&state=missing", nil)
 	rec := httptest.NewRecorder()
@@ -280,10 +234,10 @@ func TestHandleAuthCallback_FailsWhenStateIsInvalid(t *testing.T) {
 }
 
 func TestHandleAuthCallback_ReturnsGenericErrorOnExchangeFailure(t *testing.T) {
-	oauth := &oauthStub{exchangeErr: errors.New("sso provider rejected code: low-level details")}
+	oauth := &mocks.OAuthAuthenticator{ExchangeErr: errors.New("sso provider rejected code: low-level details")}
 	sessionStore := newSessionStoreStub()
 	sessionStore.validStates["state123"] = true
-	app := newTestApp(t, oauth, &tokenStoreStub{}, sessionStore, true, false, 7*24*time.Hour)
+	app := newTestApp(t, oauth, &mocks.TokenStore{}, sessionStore, true, false, 7*24*time.Hour)
 
 	req := httptest.NewRequest(http.MethodGet, "/auth/callback?code=code-abc&state=state123", nil)
 	rec := httptest.NewRecorder()
@@ -311,7 +265,7 @@ func TestHandleAuthMe_ReturnsSessionAndTouchesTTL(t *testing.T) {
 		CharacterID:   90000001,
 		CharacterName: "Unit Test Pilot",
 	}
-	app := newTestApp(t, &oauthStub{}, &tokenStoreStub{}, sessionStore, true, false, 7*24*time.Hour)
+	app := newTestApp(t, &mocks.OAuthAuthenticator{}, &mocks.TokenStore{}, sessionStore, true, false, 7*24*time.Hour)
 
 	req := httptest.NewRequest(http.MethodGet, "/auth/me", nil)
 	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: "sess123"})
@@ -340,7 +294,7 @@ func TestHandleAuthMe_ReturnsSessionAndTouchesTTL(t *testing.T) {
 func TestHandleAuthLogout_DeletesSessionAndClearsCookie(t *testing.T) {
 	sessionStore := newSessionStoreStub()
 	sessionStore.sessions["sess123"] = session.Data{CharacterID: 90000001}
-	app := newTestApp(t, &oauthStub{}, &tokenStoreStub{}, sessionStore, true, false, 7*24*time.Hour)
+	app := newTestApp(t, &mocks.OAuthAuthenticator{}, &mocks.TokenStore{}, sessionStore, true, false, 7*24*time.Hour)
 
 	req := httptest.NewRequest(http.MethodPost, "/auth/logout", nil)
 	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: "sess123"})
@@ -376,8 +330,8 @@ func newTestApp(
 
 	client, err := esiclient.NewWithDependencies(
 		oauth,
-		&charactersStub{
-			profile: esiclient.CharacterProfile{
+		&mocks.CharacterLookup{
+			Profile: esiclient.CharacterProfile{
 				CharacterID:   90000001,
 				Name:          "Unit Test Pilot",
 				CorporationID: 1000001,

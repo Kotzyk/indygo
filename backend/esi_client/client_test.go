@@ -1,57 +1,18 @@
-package esiclient
+package esiclient_test
 
 import (
 	"context"
-	"errors"
-	"strings"
 	"testing"
 	"time"
+
+	esiclient "github.com/kotzyk/indygo/esi_client"
+	"github.com/kotzyk/indygo/mocks"
 )
-
-type mockOAuth struct {
-	lastState  string
-	lastScopes []string
-	identity   OAuthIdentity
-	err        error
-}
-
-func (m *mockOAuth) AuthorizeURL(state string, scopes []string) string {
-	m.lastState = state
-	m.lastScopes = append([]string(nil), scopes...)
-	return "https://login.example.test/authorize?state=" + state
-}
-
-func (m *mockOAuth) ExchangeCode(_ context.Context, code, state, expectedState string) (OAuthIdentity, error) {
-	if m.err != nil {
-		return OAuthIdentity{}, m.err
-	}
-	if code == "" {
-		return OAuthIdentity{}, errors.New("missing code")
-	}
-	if state != expectedState {
-		return OAuthIdentity{}, errors.New("invalid state")
-	}
-	return m.identity, nil
-}
-
-type mockCharacters struct {
-	calledWith int64
-	profile    CharacterProfile
-	err        error
-}
-
-func (m *mockCharacters) GetCharacterProfile(_ context.Context, characterID int64) (CharacterProfile, error) {
-	m.calledWith = characterID
-	if m.err != nil {
-		return CharacterProfile{}, m.err
-	}
-	return m.profile, nil
-}
 
 func TestClient_ExchangeCode_WithInterfaces(t *testing.T) {
 	expiresAt := time.Date(2026, 2, 21, 20, 0, 0, 0, time.UTC)
-	oauth := &mockOAuth{
-		identity: OAuthIdentity{
+	oauth := &mocks.OAuthAuthenticator{
+		Identity: esiclient.OAuthIdentity{
 			CharacterID:     90000001,
 			CharacterName:   "Unit Test Pilot",
 			Scopes:          []string{"esi-location.read_location.v1"},
@@ -61,8 +22,8 @@ func TestClient_ExchangeCode_WithInterfaces(t *testing.T) {
 			HasRefreshToken: true,
 		},
 	}
-	characters := &mockCharacters{
-		profile: CharacterProfile{
+	characters := &mocks.CharacterLookup{
+		Profile: esiclient.CharacterProfile{
 			CharacterID:   90000001,
 			Name:          "Unit Test Pilot",
 			CorporationID: 1000001,
@@ -73,7 +34,7 @@ func TestClient_ExchangeCode_WithInterfaces(t *testing.T) {
 		},
 	}
 
-	client, err := NewWithDependencies(oauth, characters, []string{" esi-location.read_location.v1 "})
+	client, err := esiclient.NewWithDependencies(oauth, characters, []string{" esi-location.read_location.v1 "})
 	if err != nil {
 		t.Fatalf("NewWithDependencies() error = %v", err)
 	}
@@ -82,11 +43,11 @@ func TestClient_ExchangeCode_WithInterfaces(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AuthorizeURL() error = %v", err)
 	}
-	if !strings.Contains(authURL, "state=state-123") {
-		t.Fatalf("AuthorizeURL() = %q, want state query", authURL)
+	if authURL != "https://login.example.test/authorize?state=state-123" {
+		t.Fatalf("AuthorizeURL() = %q, want mocked URL", authURL)
 	}
-	if len(oauth.lastScopes) != 1 || oauth.lastScopes[0] != "esi-location.read_location.v1" {
-		t.Fatalf("scopes = %#v, want trimmed scope", oauth.lastScopes)
+	if len(oauth.LastScopes) != 1 || oauth.LastScopes[0] != "esi-location.read_location.v1" {
+		t.Fatalf("scopes = %#v, want trimmed scope", oauth.LastScopes)
 	}
 
 	result, err := client.ExchangeCode(context.Background(), "code-abc", "state-123", "state-123")
@@ -94,8 +55,8 @@ func TestClient_ExchangeCode_WithInterfaces(t *testing.T) {
 		t.Fatalf("ExchangeCode() error = %v", err)
 	}
 
-	if characters.calledWith != 90000001 {
-		t.Fatalf("GetCharacterProfile called with %d, want 90000001", characters.calledWith)
+	if characters.CalledWith != 90000001 {
+		t.Fatalf("GetCharacterProfile called with %d, want 90000001", characters.CalledWith)
 	}
 	if result.Character.CharacterID != 90000001 {
 		t.Fatalf("character id = %d, want 90000001", result.Character.CharacterID)
@@ -109,12 +70,12 @@ func TestClient_ExchangeCode_WithInterfaces(t *testing.T) {
 }
 
 func TestNewWithDependencies_RequiresDependencies(t *testing.T) {
-	_, err := NewWithDependencies(nil, &mockCharacters{}, nil)
+	_, err := esiclient.NewWithDependencies(nil, &mocks.CharacterLookup{}, nil)
 	if err == nil {
 		t.Fatal("expected error when oauth is nil")
 	}
 
-	_, err = NewWithDependencies(&mockOAuth{}, nil, nil)
+	_, err = esiclient.NewWithDependencies(&mocks.OAuthAuthenticator{}, nil, nil)
 	if err == nil {
 		t.Fatal("expected error when character lookup is nil")
 	}

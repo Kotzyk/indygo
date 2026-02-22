@@ -1,0 +1,57 @@
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: ../Dockerfile
+    env_file:
+      - .env
+    environment:
+      PORT: "8080"
+      DATABASE_URL: postgres://indygo:indygo_dev_password@postgres:5432/indygo?sslmode=disable
+      REDIS_URL: redis://redis:6379/0
+      COOKIE_SECURE: "false"
+      TRUST_PROXY_HEADERS: "false"
+      EVE_ESI_REDIRECT_URI: http://localhost:8080/auth/callback
+    ports:
+      - "8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: indygo
+      POSTGRES_USER: indygo
+      POSTGRES_PASSWORD: indygo_dev_password
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U indygo -d indygo"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  redis_data:
